@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
+import { isRecord } from "@opencode/util/record"
 import { Struct } from "effect"
 import { AISDKNative } from "../aisdk-native.js"
 import { Provider } from "../provider.js"
@@ -91,7 +92,7 @@ export function inheritedSettings(
 ) {
   if (!provider?.settings) return
   const providerPkgOwner = packageOwner(provider.package)
-  const omit = omittedKeys({
+  const { omit, patch } = omittedKeys({
     providerSettings: provider.settings,
     canonicalSettings: canonical?.settings,
     sources: [provider.canonical ?? provider.id, providerPkgOwner],
@@ -99,7 +100,8 @@ export function inheritedSettings(
     specifier: specifier ?? provider.package,
     includeInheritOnly: true,
   })
-  return omit.length === 0 ? provider.settings : Struct.omit(provider.settings, omit)
+  const base = omit.length === 0 ? provider.settings : Struct.omit(provider.settings, omit)
+  return patch ? { ...base, ...patch } : base
 }
 
 export function foreignConnectionKeys(
@@ -113,7 +115,7 @@ export function foreignConnectionKeys(
     providerPkgOwner: undefined,
     specifier,
     includeInheritOnly: false,
-  })
+  }).omit
 }
 
 function omittedKeys(input: {
@@ -126,8 +128,9 @@ function omittedKeys(input: {
 }) {
   const target = packageOwner(input.specifier)
   // Custom third-party packages own their constructor and request settings.
-  if (!target) return []
-  const out: ConnectionKey[] = []
+  if (!target) return { omit: [] as ConnectionKey[], patch: undefined }
+  const omit: ConnectionKey[] = []
+  let patch: Record<string, unknown> | undefined
   for (const id of new Set(input.sources)) {
     if (!isSourceID(id)) continue
     const rules: readonly Rule<ConnectionKey>[] = CONNECTION_SETTINGS[id]
@@ -135,23 +138,31 @@ function omittedKeys(input: {
       if (rule.inheritOnly && !input.includeInheritOnly) continue
       if (rule.owners.includes(target)) continue
       if (rule.gatewayOption && input.providerPkgOwner !== id) {
-        // The alias itself switched to a non-gateway package: omit only values copied unchanged from the canonical
-        // source, keeping gateway-option names set explicitly on the alias.
+        // The alias itself switched to a non-gateway package: subtract values inherited from the canonical source
+        // (including deep-merged nested keys on `metadata`), keeping gateway-option names set explicitly on the alias.
         for (const key of rule.keys) {
-          if (
-            input.canonicalSettings !== undefined &&
-            Object.hasOwn(input.canonicalSettings, key) &&
-            isDeepStrictEqual(input.providerSettings?.[key], input.canonicalSettings[key])
-          ) {
-            out.push(key)
+          if (input.canonicalSettings === undefined || !Object.hasOwn(input.canonicalSettings, key)) continue
+          const current = input.providerSettings?.[key]
+          const inherited = input.canonicalSettings[key]
+          if (isDeepStrictEqual(current, inherited)) {
+            omit.push(key)
+          } else if (isRecord(current) && isRecord(inherited)) {
+            const entries = Object.entries(current).filter(
+              ([subkey, value]) => !Object.hasOwn(inherited, subkey) || !isDeepStrictEqual(value, inherited[subkey]),
+            )
+            if (entries.length === 0) omit.push(key)
+            else if (entries.length !== Object.keys(current).length) {
+              patch ??= {}
+              patch[key] = Object.fromEntries(entries)
+            }
           }
         }
         continue
       }
-      out.push(...rule.keys)
+      omit.push(...rule.keys)
     }
   }
-  return out
+  return { omit, patch }
 }
 
 export function stripPackageVersion(name: string) {
