@@ -9,7 +9,7 @@ import { Money } from "@opencode/schema/money"
 import { Effect } from "effect"
 import { Config } from "../../config.js"
 import { Model } from "../../model.js"
-import { inheritedSettings } from "../../model/inherit.js"
+import { clonedProviderSettings } from "../../model/inherit.js"
 import { Provider } from "../../provider.js"
 import { Variant } from "../../variant.js"
 import { ConfigIntegration } from "../integration.js"
@@ -268,9 +268,9 @@ function overlayProvider(
         id: provider.id,
         integrationID: provider.integrationID,
       })
-      provider.settings = inheritedSettings(source.provider, item.package ?? provider.package)
+      provider.settings = clonedProviderSettings(source.provider, item.package ?? provider.package)
     }
-    if (switching) provider.settings = inheritedSettings(provider, item.package)
+    if (switching) provider.settings = clonedProviderSettings(provider, item.package)
     if (integrationID) provider.integrationID = integrationID
     provider.activation = "enabled"
     if (item.canonical !== undefined) provider.canonical = item.canonical

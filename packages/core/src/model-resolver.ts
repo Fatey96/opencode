@@ -601,24 +601,13 @@ export const layer = Layer.effect(
       const headers = yield* authorized(identities.headers(selectedVariant.headers))
       const defaults = inheritedSettings(provider, selectedVariant.package)
       const settings = Provider.mergeOverlay(defaults, Provider.modelSettings(selectedVariant.settings))
-      // A foreign endpoint can still use the provider's (or its canonical source's) AWS region in its URL.
-      let regionProvider = provider
-      const seen = new Set<string>()
-      while (
-        regionProvider &&
-        typeof regionProvider.settings?.region !== "string" &&
-        regionProvider.canonical &&
-        !seen.has(regionProvider.canonical)
-      ) {
-        seen.add(regionProvider.canonical)
-        regionProvider = yield* providers.get(regionProvider.canonical)
-      }
+      // A foreign endpoint can still use the provider's AWS region in its URL.
       if (
-        typeof regionProvider?.settings?.region === "string" &&
+        typeof provider?.settings?.region === "string" &&
         typeof settings?.baseURL === "string" &&
         settings.region === undefined
       )
-        settings.baseURL = yield* prepareProviderURL(selectedVariant, settings.baseURL, regionProvider.settings)
+        settings.baseURL = yield* prepareProviderURL(selectedVariant, settings.baseURL, provider.settings)
       const runtimeInfo: RuntimeInfo =
         named === undefined || token === undefined
           ? { ...selectedVariant, headers, settings }
