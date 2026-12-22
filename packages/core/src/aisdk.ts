@@ -39,6 +39,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { ID, RuntimeInfo } from "./model.js"
 import { AISDKNative } from "./aisdk-native.js"
 import { AISDKProvider } from "./aisdk-provider.js"
+import { foreignConnectionKeys, stripPackageVersion } from "./model/inherit.js"
 import { Provider } from "./provider.js"
 import { State } from "./state.js"
 import { stringify } from "./tool/runtime.js"
@@ -92,7 +93,7 @@ function prepareOptions(model: RuntimeInfo, pkg: string, outbound: Api.Fetch, be
   const settings = model.settings ?? {}
   const options: Record<string, unknown> = {
     name: model.canonical ?? model.providerID,
-    ...Provider.nativeSettings(settings),
+    ...Struct.omit(Provider.nativeSettings(settings), foreignConnectionKeys(model, Provider.aisdk(pkg))),
     headers: model.headers,
     body: projected.body,
   }
@@ -376,38 +377,42 @@ function gatewayProviderOptions(modelID: ID, settings: Readonly<Record<string, J
 }
 
 function providerOptionKey(packageName: string | undefined, providerID: Provider.ID) {
-  if (packageName === "@ai-sdk/google") return "google"
-  if (packageName === "@ai-sdk/google-vertex") return "vertex"
-  if (packageName === "@ai-sdk/google-vertex/anthropic") return "anthropic"
-  if (packageName === "@ai-sdk/amazon-bedrock") return "bedrock"
-  if (packageName === "@ai-sdk/amazon-bedrock/mantle") return "openai"
-  if (packageName === "@ai-sdk/azure") return "azure"
-  if (packageName !== undefined && AISDKNative.SAP_AI_CORE_PACKAGES.includes(packageName)) return "sap-ai"
-  if (packageName === "@ai-sdk/openai-compatible") return providerID.split(".")[0]
-  if (packageName === "@openrouter/ai-sdk-provider") return "openrouter"
-  if (packageName === "ai-gateway-provider") return "openaiCompatible"
-  if (packageName?.startsWith("@ai-sdk/")) return packageName.slice("@ai-sdk/".length)
+  const normalized = packageName === undefined ? undefined : stripPackageVersion(packageName)
+  if (normalized === "@ai-sdk/google") return "google"
+  if (normalized === "@ai-sdk/google-vertex") return "vertex"
+  if (normalized === "@ai-sdk/google-vertex/anthropic") return "anthropic"
+  if (normalized === "@ai-sdk/amazon-bedrock") return "bedrock"
+  if (normalized === "@ai-sdk/amazon-bedrock/mantle") return "openai"
+  if (normalized === "@ai-sdk/azure") return "azure"
+  if (normalized !== undefined && AISDKNative.SAP_AI_CORE_PACKAGES.includes(normalized)) return "sap-ai"
+  if (normalized === "@ai-sdk/openai-compatible") return providerID.split(".")[0]
+  if (normalized === "@openrouter/ai-sdk-provider") return "openrouter"
+  if (normalized === "ai-gateway-provider") return "openaiCompatible"
+  if (normalized?.startsWith("@ai-sdk/")) return normalized.slice("@ai-sdk/".length)
   return providerID
 }
 
-function requestSettings(settings: Provider.Settings | undefined) {
-  if (settings === undefined) return undefined
+function requestSettings(model: RuntimeInfo, packageName: string) {
+  if (model.settings === undefined) return undefined
   // These configure the SDK provider when it is created, not each request.
-  const result = Struct.omit(Provider.nativeSettings(settings), [
+  const result = Struct.omit(Provider.nativeSettings(model.settings), [
     "accessToken",
     "apiKey",
     "authToken",
+    "gatewayApiKey",
     "baseURL",
     "fetch",
+    "queryParams",
+    ...foreignConnectionKeys(model, Provider.aisdk(packageName)),
   ])
   return Object.keys(result).length === 0 ? undefined : result
 }
 
 function mapBodyToProviderOptions(model: RuntimeInfo, packageName: string) {
-  const settings = requestSettings(model.settings)
+  const settings = requestSettings(model, packageName)
   const pro = Schema.is(Schema.Struct({ mode: Schema.Literal("pro") }))(model.body?.reasoning)
   const forceReasoning =
-    ["@ai-sdk/openai", "@ai-sdk/azure", "@ai-sdk/amazon-bedrock/mantle"].includes(packageName) &&
+    ["@ai-sdk/openai", "@ai-sdk/azure", "@ai-sdk/amazon-bedrock/mantle"].includes(stripPackageVersion(packageName)) &&
     (pro || settings?.reasoningEffort !== undefined || settings?.reasoningSummary !== undefined)
   const normalized = forceReasoning ? Provider.mergeOverlay(settings, { forceReasoning: true }) : settings
   if (!pro) return { settings: normalized, body: model.body }

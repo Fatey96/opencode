@@ -10,6 +10,7 @@ import { Credential } from "@opencode/core/credential"
 import { Identity } from "@opencode/core/identity"
 import { Integration } from "@opencode/core/integration"
 import { Compatibility, ID, Info, Model, VariantID } from "@opencode/core/model"
+import { inheritedSettings } from "@opencode/core/model/inherit"
 import { Provider } from "@opencode/core/provider"
 import { Variant } from "@opencode/core/variant"
 import { ModelResolver } from "@opencode/core/model-resolver"
@@ -1142,11 +1143,20 @@ describe("ModelResolver", () => {
 
   it.effect("keeps Vertex's connection settings out of a canonical google-vertex provider's other packages", () =>
     Effect.gen(function* () {
+      const providerID = Provider.ID.make("model-garden")
+      const provider = Provider.Info.make({
+        ...Provider.Info.empty(providerID),
+        canonical: Provider.ID.googleVertex,
+        package: "@opencode/ai/providers/google-vertex",
+        settings: { project: "my-project", location: "global" },
+      })
       const resolved = yield* ModelResolver.fromCatalogModel(
         model("@opencode/ai/providers/anthropic", {
-          providerID: Provider.ID.make("model-garden"),
+          providerID,
           canonical: Provider.ID.googleVertex,
-          settings: { baseURL: "https://proxy.example.com/v1", project: "my-project", location: "global" },
+          settings: Provider.mergeOverlay(inheritedSettings(provider, "@opencode/ai/providers/anthropic"), {
+            baseURL: "https://proxy.example.com/v1",
+          }),
           body: {},
         }),
         Credential.Key.make({ type: "key", key: "secret" }),

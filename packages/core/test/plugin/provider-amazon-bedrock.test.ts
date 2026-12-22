@@ -57,7 +57,7 @@ describe("AmazonBedrockPlugin", () => {
       yield* providers.transform((editor) => {
         editor.update(providerID, (provider) => {
           provider.canonical = Provider.ID.amazonBedrock
-          provider.package = "@opencode/ai/providers/openai-compatible"
+          provider.package = "@opencode/ai/providers/amazon-bedrock"
           provider.activation = "enabled"
           provider.settings = {
             region: "us-east-1",
@@ -68,6 +68,7 @@ describe("AmazonBedrockPlugin", () => {
           }
         })
         editor.models.update(providerID, Model.ID.make("chat"), (model) => {
+          model.package = "@opencode/ai/providers/openai-compatible"
           model.settings = { baseURL: "https://proxy.${AWS_REGION}.example.com/v1" }
         })
         editor.models.update(providerID, Model.ID.make("audio"), (model) => {
@@ -76,6 +77,7 @@ describe("AmazonBedrockPlugin", () => {
           model.settings = { baseURL: "https://proxy.${AWS_REGION}.example.com/v1" }
         })
         editor.models.update(providerID, Model.ID.make("override"), (model) => {
+          model.package = "@opencode/ai/providers/openai-compatible"
           model.settings = { baseURL: "https://proxy.example.com/v1", region: "model-region" }
           model.variants = [{ id: Model.VariantID.make("local"), settings: { region: "variant-region" } }]
         })
