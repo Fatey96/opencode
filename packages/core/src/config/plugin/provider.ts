@@ -9,7 +9,6 @@ import { Money } from "@opencode/schema/money"
 import { Effect } from "effect"
 import { Config } from "../../config.js"
 import { Model } from "../../model.js"
-import { clonedProviderSettings } from "../../model/inherit.js"
 import { Provider } from "../../provider.js"
 import { Variant } from "../../variant.js"
 import { ConfigIntegration } from "../integration.js"
@@ -259,21 +258,17 @@ function overlayProvider(
 ) {
   const current = providers.get(providerID)
   const source = providers.get(item.canonical ?? current?.provider.canonical ?? providerID)
-  const changed = item.canonical !== undefined && item.canonical !== current?.provider.canonical
+  const nextCanonical = item.canonical !== undefined ? (source?.provider.canonical ?? item.canonical) : undefined
+  const changed = nextCanonical !== undefined && nextCanonical !== current?.provider.canonical
   providers.update(providerID, (provider) => {
-    const switching =
-      !changed && item.package !== undefined && Boolean(provider.package) && item.package !== provider.package
-    if (changed && source && source.provider !== provider) {
+    if (changed && source && source.provider !== provider)
       Object.assign(provider, structuredClone(source.provider), {
         id: provider.id,
         integrationID: provider.integrationID,
       })
-      provider.settings = clonedProviderSettings(source.provider, item.package ?? provider.package)
-    }
-    if (switching) provider.settings = clonedProviderSettings(provider, item.package)
     if (integrationID) provider.integrationID = integrationID
     provider.activation = "enabled"
-    if (item.canonical !== undefined) provider.canonical = source?.provider.canonical ?? item.canonical
+    if (nextCanonical !== undefined) provider.canonical = nextCanonical
     if (item.name) provider.name = item.name
     if (item.package !== undefined) provider.package = item.package
     if (item.compatibility !== undefined) provider.compatibility = { ...provider.compatibility, ...item.compatibility }

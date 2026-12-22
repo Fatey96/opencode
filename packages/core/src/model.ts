@@ -238,7 +238,13 @@ const layer = Layer.effect(
     // An unedited model keeps its shared definition object across rebuilds, so its merged output is reusable.
     const merged = new WeakMap<
       Info,
-      { provider: Provider.Info | undefined; package: string | undefined; baseURL: string | undefined; model: Info }
+      {
+        provider: Provider.Info | undefined
+        canonical: Provider.Info | undefined
+        package: string | undefined
+        baseURL: string | undefined
+        model: Info
+      }
     >()
     const read = Effect.fn("Model.snapshot")(function* () {
       while (true) {
@@ -255,6 +261,7 @@ const layer = Layer.effect(
         const byProvider = new Map(
           Array.from(data.models, ([providerID, models]) => {
             const provider = current.records.get(providerID)?.provider
+            const canonical = provider?.canonical ? current.records.get(provider.canonical)?.provider : undefined
             let byType: Map<Model.Type, { readonly package?: string; readonly baseURL?: string }> | undefined
             const typeDefault = (type: Model.Type) => {
               byType ??= new Map()
@@ -274,6 +281,7 @@ const layer = Layer.effect(
                   if (
                     reusable &&
                     reusable.provider === provider &&
+                    reusable.canonical === canonical &&
                     reusable.package === effectivePackage &&
                     reusable.baseURL === defaults?.baseURL
                   )
@@ -291,13 +299,19 @@ const layer = Layer.effect(
                         ? model.compatibility
                         : { ...provider.compatibility, ...model.compatibility },
                     settings: Provider.mergeOverlay(
-                      Provider.modelSettings(inheritedSettings(provider, effectivePackage)),
+                      Provider.modelSettings(inheritedSettings(provider, effectivePackage, canonical)),
                       Provider.modelSettings(modelSettings),
                     ),
                     headers: Provider.mergeHeaders(provider?.headers, model.headers),
                     body: Provider.mergeOverlay(provider?.body, model.body),
                   } satisfies Info
-                  merged.set(model, { provider, package: effectivePackage, baseURL: defaults?.baseURL, model: value })
+                  merged.set(model, {
+                    provider,
+                    canonical,
+                    package: effectivePackage,
+                    baseURL: defaults?.baseURL,
+                    model: value,
+                  })
                   return [id, value]
                 }),
               ),

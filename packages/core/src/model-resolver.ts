@@ -599,7 +599,8 @@ export const layer = Layer.effect(
       const credential = connection ? yield* integrations.connection.resolve(connection) : undefined
       const selectedVariant = yield* withVariant(selected, variant)
       const headers = yield* authorized(identities.headers(selectedVariant.headers))
-      const defaults = inheritedSettings(provider, selectedVariant.package)
+      const canonical = provider?.canonical ? yield* providers.get(provider.canonical) : undefined
+      const defaults = inheritedSettings(provider, selectedVariant.package, canonical)
       const settings = Provider.mergeOverlay(defaults, Provider.modelSettings(selectedVariant.settings))
       // A foreign endpoint can still use the provider's AWS region in its URL.
       if (
