@@ -273,7 +273,7 @@ function overlayProvider(
     if (switching) provider.settings = clonedProviderSettings(provider, item.package)
     if (integrationID) provider.integrationID = integrationID
     provider.activation = "enabled"
-    if (item.canonical !== undefined) provider.canonical = item.canonical
+    if (item.canonical !== undefined) provider.canonical = source?.provider.canonical ?? item.canonical
     if (item.name) provider.name = item.name
     if (item.package !== undefined) provider.package = item.package
     if (item.compatibility !== undefined) provider.compatibility = { ...provider.compatibility, ...item.compatibility }

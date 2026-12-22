@@ -14,17 +14,15 @@ type Rule<K extends string = string> = {
   readonly owners: readonly string[]
   readonly inheritOnly?: true
   readonly cloneOnly?: true
-  readonly primaryOnly?: true
 }
 
 // Connection and gateway settings a provider's plugin or config sets for the provider as a whole. Models routed through
 // another provider's package (or an OpenAI/Anthropic-compatible proxy) would otherwise forward them as request options.
-// - `owners: []` marks plugin-consumed config keys that no known runtime package reads (`primaryOnly` scopes them to the
-//   built-in provider ID itself, never canonical aliases).
+// - `owners: []` marks plugin-consumed config keys that no known runtime package reads (custom third-party packages still
+//   keep their settings via `!target`).
 // - `inheritOnly` preserves explicit model and variant overrides (`region`).
-// - `cloneOnly` strips ambiguous gateway-option names (`metadata`, `cacheKey`, ...) when cloning a canonical source onto a
-//   foreign package (or when a model on that package switches packages), so explicit settings written on the alias, model,
-//   or variant itself still win.
+// - `cloneOnly` marks ambiguous gateway-option names (`metadata`, `cacheKey`, ...) stripped only when leaving a provider
+//   whose own package owns those keys, so explicit settings written on a foreign-packaged alias, model, or variant survive.
 const CONNECTION_SETTINGS = {
   alibaba: [
     { keys: ["workspaceID"], owners: ["alibaba"] },
@@ -73,7 +71,7 @@ const CONNECTION_SETTINGS = {
     { keys: ["project"], owners: ["openai", "google-vertex"] },
     { keys: ["queryParams"], owners: ["openai", "azure", "venice", "aisdk-openai-compatible"] },
   ],
-  "snowflake-cortex": [{ keys: ["account", "token"], owners: [], primaryOnly: true }],
+  "snowflake-cortex": [{ keys: ["account", "token"], owners: [] }],
   venice: [{ keys: ["queryParams"], owners: ["venice", "azure", "openai", "aisdk-openai-compatible"] }],
 } as const satisfies Record<string, readonly Rule[]>
 
@@ -84,32 +82,36 @@ function isSourceID(id: string | undefined): id is SourceID {
   return id !== undefined && Object.hasOwn(CONNECTION_SETTINGS, id)
 }
 
-// Filters settings copied from `source` when `overlayProvider` clones a canonical provider or switches its package,
-// before the alias's own `item.settings` are merged on top. Keeps `inheritOnly` non-clone keys (like `region`) on the
-// provider so `${AWS_REGION}` URL templates and compatible per-model packages (like `alibaba`) still see them.
+// Strips only `cloneOnly` gateway-header keys when `overlayProvider` clones a canonical provider or switches its package,
+// before merging the alias's own `item.settings`. True connection keys (`resourceName`, `accountId`, `region`, `profile`,
+// ...) stay on `provider.settings` so mixed-package models (e.g. an `azure/responses` model on an `openai-compatible`
+// Azure alias) and `${AWS_REGION}` URL templates still resolve per model.
 export function clonedProviderSettings(source: Provider.Info | undefined, targetSpecifier: string | undefined) {
   if (!source?.settings) return
-  const omit = omittedKeys({
-    primaryID: source.canonical === undefined ? source.id : undefined,
-    canonicalID: source.canonical ?? source.id,
-    packageID: packageOwner(source.package),
-    specifier: targetSpecifier ?? source.package,
-    includeInheritOnly: false,
-    includeCloneOnly: true,
-  })
+  const target = packageOwner(targetSpecifier ?? source.package)
+  if (!target) return source.settings
+  const sources = new Set([source.canonical ?? source.id, packageOwner(source.package)])
+  const omit: ConnectionKey[] = []
+  for (const id of sources) {
+    if (!isSourceID(id)) continue
+    const rules: readonly Rule<ConnectionKey>[] = CONNECTION_SETTINGS[id]
+    for (const rule of rules) {
+      if (!rule.cloneOnly || rule.owners.includes(target)) continue
+      omit.push(...rule.keys)
+    }
+  }
   return omit.length === 0 ? source.settings : Struct.omit(source.settings, omit)
 }
 
 // Filter before model and variant overlays so explicit model and variant settings still win.
 export function inheritedSettings(provider: Provider.Info | undefined, specifier: string | undefined) {
   if (!provider?.settings) return
+  const providerPkgOwner = packageOwner(provider.package)
   const omit = omittedKeys({
-    primaryID: provider.canonical === undefined ? provider.id : undefined,
-    canonicalID: provider.canonical ?? provider.id,
-    packageID: packageOwner(provider.package),
+    sources: [provider.canonical ?? provider.id, providerPkgOwner],
+    cloneOwner: providerPkgOwner,
     specifier: specifier ?? provider.package,
     includeInheritOnly: true,
-    includeCloneOnly: false,
   })
   return omit.length === 0 ? provider.settings : Struct.omit(provider.settings, omit)
 }
@@ -119,47 +121,35 @@ export function foreignConnectionKeys(
   specifier: string | undefined,
 ) {
   return omittedKeys({
-    primaryID: model.canonical === undefined ? model.providerID : undefined,
-    canonicalID: model.canonical ?? model.providerID,
-    packageID: undefined,
+    sources: [model.canonical ?? model.providerID],
+    cloneOwner: undefined,
     specifier,
     includeInheritOnly: false,
-    includeCloneOnly: false,
   })
 }
 
 function omittedKeys(input: {
-  readonly primaryID: string | undefined
-  readonly canonicalID: string | undefined
-  readonly packageID: string | undefined
+  readonly sources: readonly (string | undefined)[]
+  readonly cloneOwner: string | undefined
   readonly specifier: string | undefined
   readonly includeInheritOnly: boolean
-  readonly includeCloneOnly: boolean
 }) {
   const target = packageOwner(input.specifier)
   // Custom third-party packages own their constructor and request settings.
   if (!target) return []
   const out: ConnectionKey[] = []
-  const collect = (id: string | undefined, allowCloneOnly: boolean, isPrimary: boolean) => {
-    if (!isSourceID(id)) return
+  for (const id of new Set(input.sources)) {
+    if (!isSourceID(id)) continue
     const rules: readonly Rule<ConnectionKey>[] = CONNECTION_SETTINGS[id]
     for (const rule of rules) {
-      if (rule.primaryOnly && !isPrimary) continue
       if (rule.cloneOnly) {
-        if (!allowCloneOnly) continue
+        if (input.cloneOwner !== id) continue
       } else if (rule.inheritOnly && !input.includeInheritOnly) {
         continue
       }
       if (rule.owners.includes(target)) continue
       out.push(...rule.keys)
     }
-  }
-  collect(input.primaryID, input.includeCloneOnly, true)
-  if (input.canonicalID !== input.primaryID) collect(input.canonicalID, input.includeCloneOnly, false)
-  if (input.packageID !== input.primaryID && input.packageID !== input.canonicalID) {
-    // `packageID` reflects the provider's own current `provider.package`, so a model overriding away from a
-    // `cloudflare-ai-gateway` provider still drops `cloneOnly` gateway keys even without going through `overlayProvider`.
-    collect(input.packageID, true, false)
   }
   return out
 }
